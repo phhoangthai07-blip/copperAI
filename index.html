@@ -1749,17 +1749,64 @@
         }
 
         const CLASSIFICATIONS = {
-            book:       { key: 'book',       label: 'Khai cuộc (Book)',       icon: '<i class="fa-solid fa-book"></i>',       badgeClass: 'cls-book',       textClass: 'text-cls-book' },
+            book:       { key: 'book',       label: 'Khai cuộc',              icon: '<i class="fa-solid fa-book"></i>',       badgeClass: 'cls-book',       textClass: 'text-cls-book' },
             brilliant:  { key: 'brilliant',  label: 'Thiên tài (!!)',         icon: '!!',                                     badgeClass: 'cls-brilliant',  textClass: 'text-cls-brilliant' },
             great:      { key: 'great',      label: 'Tuyệt vời (!)',          icon: '!',                                      badgeClass: 'cls-great',      textClass: 'text-cls-great' },
             best:       { key: 'best',       label: 'Tốt nhất',               icon: '<i class="fa-solid fa-star"></i>',       badgeClass: 'cls-best',       textClass: 'text-cls-best' },
-            excellent:  { key: 'excellent',  label: 'Xuất sắc',               icon: '<i class="fa-solid fa-thumbs-up"></i>',  badgeClass: 'cls-excellent',  textClass: 'text-cls-excellent' },
+            excellent:  { key: 'excellent',  label: 'Tuyệt',                  icon: '<i class="fa-solid fa-thumbs-up"></i>',  badgeClass: 'cls-excellent',  textClass: 'text-cls-excellent' },
             good:       { key: 'good',       label: 'Tốt',                    icon: '<i class="fa-solid fa-check"></i>',      badgeClass: 'cls-good',       textClass: 'text-cls-good' },
             inaccuracy: { key: 'inaccuracy', label: 'Không chính xác (?!) ',  icon: '?!',                                     badgeClass: 'cls-inaccuracy', textClass: 'text-cls-inaccuracy' },
             mistake:    { key: 'mistake',    label: 'Sai lầm (?)',            icon: '?',                                      badgeClass: 'cls-mistake',    textClass: 'text-cls-mistake' },
-            blunder:    { key: 'blunder',    label: 'Nghiêm trọng (??)',      icon: '??',                                     badgeClass: 'cls-blunder',    textClass: 'text-cls-blunder' },
-            miss:       { key: 'miss',       label: 'Bỏ lỡ cơ hội',           icon: '<i class="fa-solid fa-xmark"></i>',      badgeClass: 'cls-miss',       textClass: 'text-cls-miss' }
+            blunder:    { key: 'blunder',    label: 'Sai lầm nghiêm trọng (??)', icon: '??',                                  badgeClass: 'cls-blunder',    textClass: 'text-cls-blunder' },
+            miss:       { key: 'miss',       label: 'Bỏ lỡ',                  icon: '<i class="fa-solid fa-xmark"></i>',      badgeClass: 'cls-miss',       textClass: 'text-cls-miss' }
         };
+
+        /**
+         * Kiểm tra xem một nước đi có thực sự là đòn thí quân (True Sacrifice) hay không:
+         * - Bỏ qua Tốt (trừ khi thí Tốt tạo đòn chiếu hết/mở cột trực tiếp cực mạnh, ở đây yêu cầu quân từ Mã/Tượng trở lên để tránh gắn nhãn nhầm các nước đẩy Tốt khai cuộc)
+         * - Quân di chuyển tới ô bị đối phương kiểm soát bởi quân có giá trị nhỏ hơn, HOẶC quân bị treo không được bảo vệ đầy đủ khiến đối phương có thể ăn ngay ở nước kế tiếp.
+         */
+        function isGenuinePieceSacrifice(fenAfter, moveObj) {
+            if (!moveObj || moveObj.piece === 'p' || moveObj.piece === 'k') return false;
+
+            const movedVal = PIECE_VALUES[moveObj.piece] || 0;
+            const capturedVal = moveObj.captured ? (PIECE_VALUES[moveObj.captured] || 0) : 0;
+
+            // Nếu đã ăn quân có giá trị tương đương hoặc lớn hơn thì chỉ là đổi quân/ăn quân, không phải thí quân
+            if (capturedVal >= movedVal - 20) return false;
+
+            const chessAfter = new Chess(fenAfter);
+            const opponentReplies = chessAfter.moves({ verbose: true });
+            const recapturesOnTarget = opponentReplies.filter(m => m.to === moveObj.to && m.captured);
+
+            if (recapturesOnTarget.length === 0) return false;
+
+            // Tìm quân nhẹ nhất của đối phương có thể ăn lại quân vừa đi
+            let lowestAttackerVal = Infinity;
+            for (const rep of recapturesOnTarget) {
+                const attackerVal = PIECE_VALUES[rep.piece] || 0;
+                if (attackerVal < lowestAttackerVal) {
+                    lowestAttackerVal = attackerVal;
+                }
+            }
+
+            // Trường hợp 1: Đối phương ăn lại được bằng quân nhẹ hơn (ví dụ: thí Xe lấy Tốt, thí Mã/Tượng lấy Tốt, thí Hậu lấy Xe/Mã)
+            if (lowestAttackerVal < movedVal - 50) {
+                return true;
+            }
+
+            // Trường hợp 2: Quân vừa đi không có quân nào bảo vệ (treo quân có chủ đích) nên đối phương ăn không mất gì
+            const testChess = new Chess(fenAfter);
+            // Giả lập đối phương ăn vào ô moveObj.to, sau đó kiểm tra xem ta có quân ăn lại không
+            const firstCapture = recapturesOnTarget[0];
+            testChess.move(firstCapture);
+            const canWeRecapture = testChess.moves({ verbose: true }).some(m => m.to === moveObj.to && m.captured);
+            if (!canWeRecapture && movedVal > capturedVal + 100) {
+                return true;
+            }
+
+            return false;
+        }
 
         async function triggerGameReview() {
             if (gameHistory.length === 0) {
@@ -1813,55 +1860,67 @@
                 if (isWhiteMove) whiteAccuracies.push(moveAcc);
                 else blackAccuracies.push(moveAcc);
 
-                // Phân loại nước đi thông minh theo ngữ cảnh Chess.com
+                // Phân loại nước đi chuẩn xác theo ngữ cảnh Chess.com
                 const bestMove = beforeAnalysis.bestMove;
                 const isEngineBest = bestMove && bestMove.from === item.move.from && bestMove.to === item.move.to;
                 const secondBestGap = beforeAnalysis.secondBestScore !== null
                     ? Math.abs(beforeAnalysis.evalCp - beforeAnalysis.secondBestScore)
                     : 0;
 
-                // Kiểm tra xem có phải thí quân (sacrifice) mà vẫn giữ ưu thế không
-                const movedPieceVal = PIECE_VALUES[item.move.piece] || 0;
-                const capturedVal = item.move.captured ? PIECE_VALUES[item.move.captured] : 0;
-                const isMaterialSacrifice = movedPieceVal > capturedVal + 150 && playerWinAfter >= 58;
+                // Điều kiện Thiên tài (!!):
+                // 1. Không còn ở khai cuộc sách (i >= 4)
+                // 2. Là nước tốt nhất hoặc gần như tốt nhất (winLoss <= 1.5)
+                // 3. Thí quân thực sự (isGenuinePieceSacrifice)
+                // 4. Trước đó chưa thắng áp đảo (35% <= playerWinBefore <= 76%) và sau nước đi duy trì thế cờ tốt/tạo lợi thế (playerWinAfter >= 55%)
+                const genuineSacrifice = i >= 4 && isGenuinePieceSacrifice(item.fenAfter, item.move);
+                const isBrilliantContext = genuineSacrifice &&
+                    (isEngineBest || winLoss <= 1.5) &&
+                    playerWinBefore >= 35 && playerWinBefore <= 76 &&
+                    playerWinAfter >= 55;
 
-                // Kiểm tra Miss: đối thủ vừa mắc sai lầm lớn (playerWinBefore > 72%) nhưng ta bỏ lỡ khiến thế trận trở lại cân bằng
+                // Điều kiện Tuyệt vời (!):
+                // Nước đúng duy nhất hiệu quả trong thế trận khó (playerWinBefore <= 56%) hoặc trừng phạt sai lầm lớn của đối thủ
                 const prevItem = i > 0 ? gameHistory[i - 1] : null;
                 const opponentJustBlundered = prevItem && (prevItem.classification?.key === 'blunder' || prevItem.classification?.key === 'mistake');
+                const isGreatContext = isEngineBest && secondBestGap >= 180 &&
+                    (playerWinBefore <= 58 || opponentJustBlundered) &&
+                    playerWinAfter >= 48;
 
                 let clsObj = CLASSIFICATIONS.good;
                 let comment = '';
 
                 if (i < 8 && OPENING_BOOK[seqKey]) {
                     clsObj = CLASSIFICATIONS.book;
-                    comment = `Nước đi lý thuyết chuẩn thuộc hệ thống ${OPENING_BOOK[seqKey]}.`;
-                } else if (isEngineBest && isMaterialSacrifice && item.move.piece !== 'p') {
+                    comment = `Nước đi nằm trong lý thuyết khai cuộc chuẩn (${OPENING_BOOK[seqKey]}).`;
+                } else if (isBrilliantContext) {
                     clsObj = CLASSIFICATIONS.brilliant;
-                    comment = `Nước đi thiên tài! Bạn chấp nhận hy sinh chất để mở toang thế trận và giành ưu thế áp đảo.`;
-                } else if (isEngineBest && secondBestGap >= 160 && playerWinBefore >= 40) {
+                    comment = `Thiên tài (!!)! Một đòn thí quân táo bạo và chuẩn xác, mở toang đường tấn công và tạo lợi thế rõ rệt khi thế trận đang cân bằng/khó khăn.`;
+                } else if (isGreatContext) {
                     clsObj = CLASSIFICATIONS.great;
-                    comment = `Nước đi duy nhất và xuất sắc! Bất kỳ lựa chọn nào khác đều làm mất lợi thế.`;
-                } else if (isEngineBest || winLoss <= 1.2) {
+                    comment = opponentJustBlundered
+                        ? `Tuyệt vời (!)! Nước đi duy nhất trừng phạt chính xác sai lầm vừa rồi của đối thủ.`
+                        : `Tuyệt vời (!)! Nước đi đúng duy nhất hiệu quả để xoay chuyển và giữ vững thế trận khó.`;
+                } else if (isEngineBest || winLoss <= 1.0) {
                     clsObj = CLASSIFICATIONS.best;
-                    comment = `Chính xác tuyệt đối! Đây là phương án tối ưu nhất mà Engine lựa chọn.`;
-                } else if (winLoss <= 3.5) {
+                    comment = `Tốt nhất! Nước đi có đánh giá cao nhất theo máy tính tại thời điểm này.`;
+                } else if (winLoss <= 3.2) {
                     clsObj = CLASSIFICATIONS.excellent;
-                    comment = `Nước đi rất mạnh, duy trì áp lực tốt lên vị trí đối phương.`;
+                    comment = `Tuyệt! Nước đi mạnh, gần tương đương nước tốt nhất và giúp phát triển thế trận thuận lợi.`;
                 } else if (winLoss <= 6.5) {
                     clsObj = CLASSIFICATIONS.good;
-                    comment = `Nước đi ổn định, giữ vững cấu trúc quân cờ.`;
-                } else if (opponentJustBlundered && playerWinBefore > 72 && winLoss > 12) {
+                    comment = `Tốt! Nước đi hợp lý, ổn định, không làm giảm đáng kể lợi thế của bạn.`;
+                } else if (opponentJustBlundered && playerWinBefore > 70 && winLoss > 11) {
                     clsObj = CLASSIFICATIONS.miss;
-                    comment = `Đáng tiếc! Đối phương vừa sơ hở nhưng bạn đã bỏ lỡ đòn trừng phạt (${bestMove ? bestMove.san : ''}).`;
+                    comment = `Bỏ lỡ! Bạn đã bỏ qua cơ hội tấn công hoặc giành lợi thế rõ ràng sau sai lầm của đối thủ (nên đi ${bestMove ? bestMove.san : ''}).`;
                 } else if (winLoss <= 12) {
                     clsObj = CLASSIFICATIONS.inaccuracy;
-                    comment = `Hơi thiếu chính xác. Nước ${bestMove ? bestMove.san : ''} sẽ giúp kiểm soát thế trận chặt chẽ hơn.`;
+                    comment = `Không chính xác (?!). Làm giảm nhẹ lợi thế hoặc bỏ lỡ phương án chính xác hơn là ${bestMove ? bestMove.san : ''}.`;
                 } else if (winLoss <= 22) {
                     clsObj = CLASSIFICATIONS.mistake;
-                    comment = `Sai lầm chiến thuật làm giảm đáng kể cơ hội thắng. Nên đi ${bestMove ? bestMove.san : ''}.`;
+                    comment = `Sai lầm (?). Làm mất đi một phần lợi thế đáng kể hoặc tạo cơ hội cho đối thủ phản công. Phương án tốt hơn: ${bestMove ? bestMove.san : ''}.`;
                 } else {
                     clsObj = CLASSIFICATIONS.blunder;
-                    comment = `Sai lầm nghiêm trọng! Nước đi này đánh mất lợi thế lớn hoặc để lộ sơ hở chết người. Nước đúng là ${bestMove ? bestMove.san : ''}.`;
+                    comment = `Sai lầm nghiêm trọng (??). Mất quân vô cớ, lộ sơ hở chiếu hết hoặc làm sụp đổ thế cờ. Nước cứu vãn là ${bestMove ? bestMove.san : ''}.`;
                 }
 
                 item.evalAfter = evalAfterWhite;
