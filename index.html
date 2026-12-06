@@ -515,13 +515,28 @@
       gap: 8px;
     }
 
+    .error-card.warn {
+      color: #92400e;
+      background: rgba(255, 251, 235, 0.92);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
     .error-hint {
       font-size: 12.5px;
       color: #535b70;
-      background: rgba(255, 255, 255, 0.75);
+      background: rgba(255, 255, 255, 0.78);
       padding: 8px 10px;
       border-radius: 10px;
       line-height: 1.5;
+    }
+
+    .stream-status {
+      font-size: 12.5px;
+      color: var(--copper-700);
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
 
     .thought-box {
@@ -720,7 +735,6 @@
             <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
             <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
             <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
             <option value="gemini-4-neon">Gemini 4 Neon</option>
           </select>
         </div>
@@ -774,7 +788,7 @@
           <span>API Key (hỗ trợ AQ. & AIza)</span>
           <a href="#" id="toggleKeyVis" style="color:var(--copper-600); text-decoration:none;">Hiện / Ẩn</a>
         </label>
-        <input type="password" class="glass-input" id="apiKeyInput" placeholder="Dán API key của bạn..." />
+        <input type="password" class="glass-input" id="apiKeyInput" placeholder="Dán API key riêng của bạn tại aistudio.google.com/apikey..." />
       </div>
 
       <div class="field">
@@ -787,7 +801,7 @@
       </div>
 
       <div class="btn-row">
-        <button class="btn-ghost" id="testApiBtn">Kiểm tra & Chẩn đoán API Key</button>
+        <button class="btn-ghost" id="testApiBtn">Kiểm tra & Áp dụng API Key</button>
       </div>
       <div class="test-result" id="testResult"></div>
 
@@ -798,7 +812,7 @@
 
       <div class="field">
         <label>
-          <span>Độ sáng tạo (Temperature)</span>
+          <span>Độ sáng tạo (Temperature — áp dụng cho Gemini 3.x trở về trước)</span>
           <span id="tempValLabel">0.7</span>
         </label>
         <input type="range" id="tempSlider" min="0" max="1.5" step="0.1" value="0.7" style="accent-color: var(--copper-500);" />
@@ -815,7 +829,11 @@
     (() => {
       const DEFAULT_API_KEY = "AQ.Ab8RN6Jr9EGh-1BDfgOjr7yWYCFirToLqAIgToGc28o2gN-5mA";
       const DEFAULT_SYSTEM = "Bạn là copperAi, một trợ lý AI thông minh, tinh tế và thân thiện. Hãy trả lời rõ ràng, chính xác, trình bày đẹp bằng Markdown và ưu tiên tiếng Việt trừ khi người dùng yêu cầu ngôn ngữ khác.";
-      const STORAGE_KEY = "copperAi_state_v1";
+
+      // Tách lưu trữ cài đặt và lịch sử chat để ảnh/lịch sử lớn không làm lỗi lưu API key
+      const SETTINGS_KEY = "copperAi_settings_v1";
+      const CHATS_KEY = "copperAi_chats_v1";
+      const LEGACY_STORAGE_KEY = "copperAi_state_v1";
 
       const SUGGESTIONS = [
         {
@@ -882,42 +900,112 @@
       const apiStatusText = document.getElementById("apiStatusText");
 
       function loadState() {
+        let settings = null;
+        let chatsData = null;
+
         try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            return {
-              apiKey: parsed.apiKey || DEFAULT_API_KEY,
-              endpointMode: parsed.endpointMode || "auto",
-              detectedSurface: parsed.detectedSurface || null,
-              model: parsed.model || "gemini-3.8-flash",
-              systemPrompt: parsed.systemPrompt ?? DEFAULT_SYSTEM,
-              temperature: parsed.temperature ?? 0.7,
-              useSearch: Boolean(parsed.useSearch),
-              chats: Array.isArray(parsed.chats) ? parsed.chats : [],
-              activeChatId: parsed.activeChatId || null,
-              availableModels: Array.isArray(parsed.availableModels) ? parsed.availableModels : null
-            };
-          }
+          const rawSettings = localStorage.getItem(SETTINGS_KEY);
+          if (rawSettings) settings = JSON.parse(rawSettings);
         } catch (e) {}
-        return {
-          apiKey: DEFAULT_API_KEY,
-          endpointMode: "auto",
-          detectedSurface: null,
-          model: "gemini-3.8-flash",
-          systemPrompt: DEFAULT_SYSTEM,
-          temperature: 0.7,
-          useSearch: false,
-          chats: [],
-          activeChatId: null,
-          availableModels: null
+
+        try {
+          const rawChats = localStorage.getItem(CHATS_KEY);
+          if (rawChats) chatsData = JSON.parse(rawChats);
+        } catch (e) {}
+
+        // Di chuyển dữ liệu từ phiên bản cũ nếu có
+        if (!settings && !chatsData) {
+          try {
+            const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+            if (legacyRaw) {
+              const parsed = JSON.parse(legacyRaw);
+              settings = {
+                apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : DEFAULT_API_KEY,
+                endpointMode: parsed.endpointMode || "auto",
+                detectedSurface: parsed.detectedSurface || null,
+                authTransport: parsed.authTransport || "query",
+                model: parsed.model || "gemini-3.8-flash",
+                systemPrompt: parsed.systemPrompt ?? DEFAULT_SYSTEM,
+                temperature: parsed.temperature ?? 0.7,
+                useSearch: Boolean(parsed.useSearch),
+                availableModels: Array.isArray(parsed.availableModels) ? parsed.availableModels : null
+              };
+              chatsData = {
+                chats: Array.isArray(parsed.chats) ? parsed.chats : [],
+                activeChatId: parsed.activeChatId || null
+              };
+            }
+          } catch (e) {}
+        }
+
+        const merged = {
+          apiKey: typeof settings?.apiKey === "string" ? settings.apiKey : DEFAULT_API_KEY,
+          endpointMode: settings?.endpointMode || "auto",
+          detectedSurface: settings?.detectedSurface || null,
+          authTransport: settings?.authTransport || "query",
+          model: settings?.model || "gemini-3.8-flash",
+          systemPrompt: settings?.systemPrompt ?? DEFAULT_SYSTEM,
+          temperature: settings?.temperature ?? 0.7,
+          useSearch: Boolean(settings?.useSearch),
+          availableModels: Array.isArray(settings?.availableModels) ? settings.availableModels : null,
+          chats: Array.isArray(chatsData?.chats) ? chatsData.chats : [],
+          activeChatId: chatsData?.activeChatId || null
         };
+
+        // Dọn dẹp trạng thái isStreaming bị treo nếu tab từng đóng đột ngột
+        merged.chats.forEach(c => {
+          if (Array.isArray(c.messages)) {
+            c.messages.forEach(m => { if (m.isStreaming) m.isStreaming = false; });
+          }
+        });
+
+        return merged;
+      }
+
+      function saveSettings() {
+        try {
+          const settingsObj = {
+            apiKey: state.apiKey,
+            endpointMode: state.endpointMode,
+            detectedSurface: state.detectedSurface,
+            authTransport: state.authTransport,
+            model: state.model,
+            systemPrompt: state.systemPrompt,
+            temperature: state.temperature,
+            useSearch: state.useSearch,
+            availableModels: state.availableModels
+          };
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(settingsObj));
+        } catch (e) {}
+      }
+
+      function saveChats() {
+        const payload = { chats: state.chats, activeChatId: state.activeChatId };
+        try {
+          localStorage.setItem(CHATS_KEY, JSON.stringify(payload));
+        } catch (e) {
+          // Nếu đầy localStorage do ảnh cũ, tự động lược bớt ảnh trong các cuộc trò chuyện cũ (trừ chat hiện tại)
+          try {
+            const pruned = state.chats.map(c => {
+              if (c.id === state.activeChatId) return c;
+              return {
+                ...c,
+                messages: (c.messages || []).map(m => {
+                  if (!m.images?.length) return m;
+                  const copy = { ...m };
+                  delete copy.images;
+                  return copy;
+                })
+              };
+            });
+            localStorage.setItem(CHATS_KEY, JSON.stringify({ chats: pruned, activeChatId: state.activeChatId }));
+          } catch (_) {}
+        }
       }
 
       function saveState() {
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        } catch (e) {}
+        saveSettings();
+        saveChats();
       }
 
       function getActiveChat() {
@@ -929,7 +1017,7 @@
         const chat = { id, title: "Cuộc trò chuyện mới", messages: [], createdAt: Date.now() };
         state.chats.unshift(chat);
         state.activeChatId = id;
-        saveState();
+        saveChats();
         renderAll();
         promptInput.focus();
       }
@@ -957,19 +1045,24 @@
           modelSelect.value = state.model;
         }
         updateSearchToggleUI();
-        updateApiStatusUI();
+        updateApiStatusUI("ok");
         renderAll();
       }
 
-      function updateApiStatusUI(hasError = false) {
+      function updateApiStatusUI(mode = "ok", customMsg = "") {
         const key = (state.apiKey || "").trim();
         apiStatusDot.classList.remove("warn", "err");
         if (!key) {
           apiStatusDot.classList.add("warn");
           apiStatusText.textContent = "Chưa có API Key";
-        } else if (hasError) {
+          return;
+        }
+        if (mode === "err") {
           apiStatusDot.classList.add("err");
-          apiStatusText.textContent = "Lỗi kết nối API Key";
+          apiStatusText.textContent = customMsg || "Lỗi xác thực API Key";
+        } else if (mode === "warn") {
+          apiStatusDot.classList.add("warn");
+          apiStatusText.textContent = customMsg || "Tạm giới hạn / gián đoạn";
         } else {
           const surfaceLabel = state.detectedSurface === "vertex" ? "Vertex" : "Gemini";
           apiStatusText.textContent = `${surfaceLabel}: ${key.slice(0, 6)}•••`;
@@ -1028,14 +1121,14 @@
             e.stopPropagation();
             state.chats = state.chats.filter(c => c.id !== chat.id);
             if (state.activeChatId === chat.id) state.activeChatId = state.chats[0]?.id || null;
-            saveState();
+            saveChats();
             renderAll();
           };
 
           item.onclick = () => {
             if (isStreaming) return;
             state.activeChatId = chat.id;
-            saveState();
+            saveChats();
             renderAll();
             if (window.innerWidth <= 820) sidebar.classList.add("collapsed");
           };
@@ -1116,7 +1209,7 @@
           txt.textContent = msg.text;
           bubble.appendChild(txt);
         } else {
-          renderAiBubbleContent(bubble, msg);
+          renderAiBubbleContent(bubble, msg, index);
         }
 
         const actions = document.createElement("div");
@@ -1144,27 +1237,88 @@
         return row;
       }
 
-      function getErrorAdvice(errText) {
+      function classifyError(status, errText) {
         const low = (errText || "").toLowerCase();
-        if (low.includes("failed to fetch") || low.includes("networkerror")) {
-          return "Trình duyệt đang chặn kết nối (thường do mở trực tiếp file:// bị chặn CORS, AdBlock hoặc mạng/VPN). Thử chạy file qua local server (VD: `python -m http.server 8080` hoặc Live Server trong VS Code) hoặc mở Cài đặt → Chẩn đoán API Key.";
+        if (status === 429 || low.includes("quota") || low.includes("rate limit") || low.includes("resource_exhausted") || low.includes("too many requests")) {
+          return "quota";
         }
-        if (low.includes("access_token_type_unsupported") || low.includes("api key not valid") || low.includes("401")) {
-          return "Google báo key AQ. không hợp lệ hoặc bị sai phân quyền trong Google Cloud Console (nếu bật API Restrictions, hãy chọn 'Generative Language API' thay vì 'Gemini API', hoặc tạo key mới tại aistudio.google.com/apikey).";
+        if (status === 401 || low.includes("access_token_type_unsupported") || low.includes("api key not valid") || low.includes("api_key_invalid")) {
+          return "auth";
         }
-        if (low.includes("403") || low.includes("permission_denied")) {
-          return "Key bị từ chối quyền truy cập trên cổng này. Hãy vào Cài đặt đổi 'Cổng kết nối' giữa AI Studio và Vertex Express, hoặc kiểm tra xem key đã bật API trong Google Cloud chưa.";
+        if (status === 403 && (low.includes("api key") || low.includes("permission") || low.includes("unregistered") || low.includes("disabled"))) {
+          return "auth";
         }
-        if (low.includes("404") || low.includes("not found")) {
-          return "Model đang chọn chưa khả dụng với API key này. Hãy thử chuyển sang 'Gemini 3.8 Flash' hoặc 'Gemini 2.5 Flash'.";
+        if (status === 404 || low.includes("not found") || low.includes("is not supported for generatecontent")) {
+          return "model";
         }
-        if (low.includes("429") || low.includes("quota")) {
-          return "API key đã vượt hạn mức miễn phí (Quota). Vui lòng đợi vài chục giây rồi thử lại.";
+        if (status === 400) {
+          return "request";
         }
-        return "Bấm nút Cài đặt (⚙) → 'Kiểm tra & Chẩn đoán API Key' để xem chi tiết phản hồi từ Google.";
+        if (status >= 500 || low.includes("overloaded") || low.includes("unavailable") || low.includes("internal")) {
+          return "server";
+        }
+        if (low.includes("failed to fetch") || low.includes("networkerror") || low.includes("network")) {
+          return "network";
+        }
+        return "unknown";
       }
 
-      function renderAiBubbleContent(bubble, msg) {
+      function getErrorInfo(msg) {
+        const type = msg.errorType || classifyError(msg.errorStatus, msg.error);
+        const usingDefaultKey = state.apiKey.trim() === DEFAULT_API_KEY;
+
+        if (type === "quota") {
+          return {
+            isWarn: true,
+            title: "Đã chạm giới hạn tốc độ / hạn mức (429)",
+            advice: usingDefaultKey
+              ? "API Key mặc định có nhiều người/phiên dùng chung nên rất nhanh hết lượt miễn phí theo phút (RPM/TPM) sau vài tin nhắn. Hãy đợi 15–30 giây rồi bấm 'Thử lại ngay', hoặc tạo API Key miễn phí riêng tại aistudio.google.com/apikey để dùng ổn định hơn."
+              : "Bạn vừa nhắn liên tiếp hoặc lịch sử chat đã khá dài làm vượt hạn mức miễn phí theo phút (RPM/TPM). Hãy đợi 15–30 giây rồi bấm 'Thử lại ngay', hoặc mở 'Cuộc trò chuyện mới' để giảm lượng token gửi kèm."
+          };
+        }
+        if (type === "auth") {
+          return {
+            isWarn: false,
+            title: "Lỗi xác thực API Key",
+            advice: "Key có thể đã bị thu hồi, hết hạn, hoặc chọn sai cổng/hạn chế API trong Google Cloud Console (cần bật 'Generative Language API'). Hãy vào Cài đặt → kiểm tra hoặc dán API Key mới từ aistudio.google.com/apikey."
+          };
+        }
+        if (type === "model") {
+          return {
+            isWarn: true,
+            title: "Mô hình AI không khả dụng (404)",
+            advice: "Model đang chọn chưa bật cho tài khoản/API key này hoặc không hỗ trợ tính năng đang bật (như Google Search). Hãy chuyển sang 'Gemini 3.8 Flash' hoặc 'Gemini 3.5 Flash-Lite' ở thanh trên."
+          };
+        }
+        if (type === "server") {
+          return {
+            isWarn: true,
+            title: "Máy chủ Google tạm quá tải",
+            advice: "Hệ thống Google AI đang bận tạm thời (5xx). Vui lòng đợi vài giây rồi bấm 'Thử lại ngay'."
+          };
+        }
+        if (type === "request") {
+          return {
+            isWarn: true,
+            title: "Yêu cầu không hợp lệ (400)",
+            advice: "Dữ liệu gửi lên (ảnh quá lớn, lịch sử chat quá dài hoặc tham số không tương thích với model) bị từ chối. Hãy thử xóa ảnh đính kèm hoặc tạo cuộc trò chuyện mới."
+          };
+        }
+        if (type === "network") {
+          return {
+            isWarn: true,
+            title: "Lỗi kết nối mạng / CORS",
+            advice: "Trình duyệt không kết nối được tới máy chủ Google (do mạng, VPN, AdBlock hoặc mở trực tiếp file:// bị chặn). Hãy kiểm tra lại mạng hoặc chạy qua local server (VD: Live Server / python -m http.server)."
+          };
+        }
+        return {
+          isWarn: false,
+          title: "Không thể hoàn tất phản hồi",
+          advice: "Bấm 'Thử lại ngay' hoặc mở Cài đặt → 'Kiểm tra & Áp dụng API Key' để xem phản hồi chi tiết từ Google."
+        };
+      }
+
+      function renderAiBubbleContent(bubble, msg, index = null) {
         bubble.innerHTML = "";
 
         if (msg.thought) {
@@ -1177,14 +1331,22 @@
         }
 
         if (msg.error) {
+          const info = getErrorInfo(msg);
           const errBox = document.createElement("div");
-          errBox.className = "error-card";
+          errBox.className = "error-card" + (info.isWarn ? " warn" : "");
           errBox.innerHTML = `
-            <div><strong>Không thể kết nối API:</strong> ${escapeHtml(msg.error)}</div>
-            <div class="error-hint"><strong>Cách khắc phục:</strong> ${escapeHtml(getErrorAdvice(msg.error))}</div>
-            <div><button class="btn-ghost" style="padding:6px 12px; font-size:12px;" id="openDiagInline">Mở chẩn đoán API Key</button></div>
+            <div><strong>${escapeHtml(info.title)}:</strong> ${escapeHtml(msg.error)}</div>
+            <div class="error-hint"><strong>Cách khắc phục:</strong> ${escapeHtml(info.advice)}</div>
+            <div class="btn-row">
+              ${index !== null && !isStreaming ? `<button class="btn-copper retry-inline-btn" style="padding:6px 12px; font-size:12px;">Thử lại ngay</button>` : ""}
+              <button class="btn-ghost open-diag-inline" style="padding:6px 12px; font-size:12px;">Cài đặt & Chẩn đoán Key</button>
+            </div>
           `;
-          errBox.querySelector("#openDiagInline").onclick = openSettings;
+          errBox.querySelector(".open-diag-inline").onclick = openSettings;
+          const retryBtn = errBox.querySelector(".retry-inline-btn");
+          if (retryBtn && index !== null) {
+            retryBtn.onclick = () => regenerateFromIndex(index);
+          }
           bubble.appendChild(errBox);
           return;
         }
@@ -1200,6 +1362,13 @@
           dots.className = "typing-dots";
           dots.innerHTML = "<span></span><span></span><span></span>";
           bubble.appendChild(dots);
+        }
+
+        if (msg.isStreaming && msg.statusNote) {
+          const note = document.createElement("div");
+          note.className = "stream-status";
+          note.textContent = msg.statusNote;
+          bubble.appendChild(note);
         }
 
         if (msg.sources?.length) {
@@ -1289,14 +1458,65 @@
         messagesScroll.scrollTop = messagesScroll.scrollHeight;
       }
 
-      function buildEndpointUrl(surface, model, apiKey, stream = true) {
-        const encodedKey = encodeURIComponent(apiKey.trim());
+      function buildEndpointUrl(surface, model, apiKey, stream = true, authTransport = "query") {
         const encodedModel = encodeURIComponent(model);
-        const action = stream ? "streamGenerateContent?alt=sse&" : "generateContent?";
-        if (surface === "vertex") {
-          return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:${action}key=${encodedKey}`;
+        const action = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+        const base = surface === "vertex"
+          ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:${action}`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:${action}`;
+
+        if (authTransport === "header") {
+          return base;
         }
-        return `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:${action}key=${encodedKey}`;
+        const sep = base.includes("?") ? "&" : "?";
+        return `${base}${sep}key=${encodeURIComponent(apiKey.trim())}`;
+      }
+
+      function sleep(ms, signal) {
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }, ms);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+
+      // Chuẩn hóa lịch sử chat để tránh parts rỗng hoặc 2 lượt cùng role đứng cạnh nhau gây lỗi 400
+      function buildSanitizedContents(messages) {
+        const turns = [];
+        for (const m of messages) {
+          if (m.error) continue;
+          const parts = [];
+          if (Array.isArray(m.images)) {
+            for (const img of m.images) {
+              if (img?.mimeType && img?.data) {
+                parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+              }
+            }
+          }
+          if (typeof m.text === "string" && m.text.trim()) {
+            parts.push({ text: m.text });
+          }
+          if (parts.length === 0) continue;
+
+          const role = m.role === "user" ? "user" : "model";
+          const prev = turns[turns.length - 1];
+          if (prev && prev.role === role) {
+            prev.parts.push(...parts);
+          } else {
+            turns.push({ role, parts });
+          }
+        }
+        while (turns.length > 0 && turns[0].role !== "user") {
+          turns.shift();
+        }
+        return turns;
       }
 
       async function handleSend() {
@@ -1329,9 +1549,9 @@
         pendingImages = [];
         renderAttachments();
 
-        const aiMsg = { role: "ai", text: "", thought: "", sources: [], isStreaming: true };
+        const aiMsg = { role: "ai", text: "", thought: "", sources: [], isStreaming: true, statusNote: "" };
         chat.messages.push(aiMsg);
-        saveState();
+        saveChats();
         renderAll();
 
         await streamGeminiResponse(chat, aiMsg);
@@ -1342,18 +1562,22 @@
         const chat = getActiveChat();
         if (!chat) return;
         chat.messages = chat.messages.slice(0, aiIndex);
-        const aiMsg = { role: "ai", text: "", thought: "", sources: [], isStreaming: true };
+        const aiMsg = { role: "ai", text: "", thought: "", sources: [], isStreaming: true, statusNote: "" };
         chat.messages.push(aiMsg);
-        saveState();
+        saveChats();
         renderAll();
         await streamGeminiResponse(chat, aiMsg);
       }
 
-      async function executeFetch(surface, model, payload, signal) {
-        const sseUrl = buildEndpointUrl(surface, model, state.apiKey, true);
+      async function executeFetch(surface, model, payload, signal, authTransport = "query") {
+        const sseUrl = buildEndpointUrl(surface, model, state.apiKey, true, authTransport);
+        const headers = { "Content-Type": "application/json" };
+        if (authTransport === "header") {
+          headers["x-goog-api-key"] = state.apiKey.trim();
+        }
         return fetch(sseUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify(payload),
           signal
         });
@@ -1366,22 +1590,14 @@
 
         const aiBubble = messagesContainer.lastElementChild?.querySelector(".bubble");
 
-        const contents = chat.messages
-          .slice(0, -1)
-          .filter(m => !m.error)
-          .map(m => {
-            const parts = [];
-            if (m.images?.length) {
-              m.images.forEach(img => parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
-            }
-            if (m.text) parts.push({ text: m.text });
-            return { role: m.role === "user" ? "user" : "model", parts };
-          });
+        const activeModel = state.model || modelSelect.value || "gemini-3.8-flash";
+        const contents = buildSanitizedContents(chat.messages.slice(0, -1));
 
-        const payload = {
-          contents,
-          generationConfig: { temperature: Number(state.temperature ?? 0.7) }
-        };
+        const payload = { contents };
+        // Gemini 4 khuyến nghị không gửi temperature/top_p
+        if (!/^gemini-4/i.test(activeModel)) {
+          payload.generationConfig = { temperature: Number(state.temperature ?? 0.7) };
+        }
         if (state.systemPrompt?.trim()) {
           payload.systemInstruction = { parts: [{ text: state.systemPrompt.trim() }] };
         }
@@ -1395,44 +1611,88 @@
             ? ["vertex"]
             : (state.detectedSurface === "vertex" ? ["vertex", "aistudio"] : ["aistudio", "vertex"]);
 
-        let lastError = null;
+        let primaryError = null; // Giữ lỗi gốc từ cổng chính để không bị cổng phụ ghi đè
         let successResponse = null;
         let usedSurface = surfacesToTry[0];
+        let usedTransport = state.authTransport || "query";
 
         try {
+          surfaceLoop:
           for (const surface of surfacesToTry) {
-            try {
-              const res = await executeFetch(surface, state.model, payload, abortController.signal);
-              if (res.ok) {
-                successResponse = res;
-                usedSurface = surface;
-                break;
-              } else {
-                let errMsg = `HTTP ${res.status}`;
+            const transports = surface === "aistudio"
+              ? (state.authTransport === "header" ? ["header", "query"] : ["query", "header"])
+              : ["query"];
+
+            for (const transport of transports) {
+              const maxAttempts = 3; // Tự động retry tối đa 2 lần cho lỗi 429 / 503
+              for (let attempt = 1; attempt <= maxAttempts; attempt++) {
                 try {
-                  const errJson = await res.json();
-                  errMsg = errJson?.error?.message || errMsg;
-                } catch (_) {}
-                lastError = new Error(`[${surface === "vertex" ? "Vertex Express" : "AI Studio"} ${res.status}] ${errMsg}`);
-                // Only fallback to the other surface if auth/permission/not-found
-                if (![401, 403, 404].includes(res.status)) break;
+                  const res = await executeFetch(surface, activeModel, payload, abortController.signal, transport);
+                  if (res.ok) {
+                    successResponse = res;
+                    usedSurface = surface;
+                    usedTransport = transport;
+                    break surfaceLoop;
+                  }
+
+                  let errMsg = `HTTP ${res.status}`;
+                  try {
+                    const errJson = await res.json();
+                    errMsg = errJson?.error?.message || errMsg;
+                  } catch (_) {}
+
+                  const surfaceLabel = surface === "vertex" ? "Vertex Express" : "AI Studio";
+                  const errObj = new Error(`[${surfaceLabel} ${res.status}] ${errMsg}`);
+                  errObj.status = res.status;
+
+                  // Lỗi tạm thời (429 rate limit / 500 / 503 overloaded) -> thử lại ngay trên cùng cổng
+                  if ([429, 500, 502, 503, 504].includes(res.status) && attempt < maxAttempts) {
+                    const waitMs = res.status === 429 ? attempt * 2200 : attempt * 1400;
+                    aiMsg.statusNote = res.status === 429
+                      ? `Đang chạm giới hạn tốc độ (429), tự động thử lại lần ${attempt}/${maxAttempts - 1}...`
+                      : `Máy chủ tạm bận (${res.status}), đang thử lại...`;
+                    if (aiBubble) renderAiBubbleContent(aiBubble, aiMsg);
+                    await sleep(waitMs, abortController.signal);
+                    aiMsg.statusNote = "";
+                    continue;
+                  }
+
+                  if (!primaryError) primaryError = errObj;
+
+                  // Nếu AI Studio báo 401 bằng query param, thử tiếp transport "header" (x-goog-api-key)
+                  if (surface === "aistudio" && res.status === 401 && transport !== transports[transports.length - 1]) {
+                    break;
+                  }
+                  // Chỉ fallback sang cổng khác nếu chưa xác định được cổng chuẩn hoặc gặp 401/403/404
+                  if ([401, 403, 404].includes(res.status)) {
+                    break;
+                  }
+                  break surfaceLoop;
+                } catch (networkErr) {
+                  if (networkErr.name === "AbortError") throw networkErr;
+                  networkErr.status = 0;
+                  if (!primaryError) primaryError = networkErr;
+                  break;
+                }
               }
-            } catch (networkErr) {
-              if (networkErr.name === "AbortError") throw networkErr;
-              lastError = networkErr;
             }
           }
 
           if (!successResponse) {
-            throw lastError || new Error("Không nhận được phản hồi hợp lệ từ máy chủ Google.");
+            throw primaryError || new Error("Không nhận được phản hồi hợp lệ từ máy chủ Google.");
           }
 
           state.detectedSurface = usedSurface;
-          updateApiStatusUI(false);
+          state.authTransport = usedTransport;
+          aiMsg.statusNote = "";
+          saveSettings();
+          updateApiStatusUI("ok");
 
           const reader = successResponse.body.getReader();
           const decoder = new TextDecoder("utf-8");
           let buffer = "";
+          let lastFinishReason = "";
+          let blockReason = "";
 
           while (true) {
             const { value, done } = await reader.read();
@@ -1448,7 +1708,18 @@
               if (!dataStr || dataStr === "[DONE]") continue;
               try {
                 const chunk = JSON.parse(dataStr);
+                if (chunk.error) {
+                  const streamErr = new Error(chunk.error.message || "Lỗi trong quá trình truyền dữ liệu");
+                  streamErr.status = chunk.error.code || 500;
+                  throw streamErr;
+                }
+                if (chunk.promptFeedback?.blockReason) {
+                  blockReason = chunk.promptFeedback.blockReason;
+                }
                 const candidate = chunk.candidates?.[0];
+                if (candidate?.finishReason) {
+                  lastFinishReason = candidate.finishReason;
+                }
                 const parts = candidate?.content?.parts || [];
                 for (const part of parts) {
                   if (part.thought && part.text) aiMsg.thought += part.text;
@@ -1468,22 +1739,53 @@
                   renderAiBubbleContent(aiBubble, aiMsg);
                   scrollToBottom();
                 }
-              } catch (_) {}
+              } catch (parseOrStreamErr) {
+                if (parseOrStreamErr.status) throw parseOrStreamErr;
+              }
+            }
+          }
+
+          // Tránh lưu tin nhắn rỗng làm hỏng lịch sử hội thoại các lượt tiếp theo
+          if (!aiMsg.text.trim()) {
+            if (blockReason || (lastFinishReason && lastFinishReason !== "STOP")) {
+              aiMsg.errorStatus = 400;
+              aiMsg.errorType = "request";
+              aiMsg.error = `Mô hình ngừng trả lời (${blockReason || lastFinishReason}).`;
+            } else if (aiMsg.thought.trim()) {
+              aiMsg.text = "_(AI chỉ trả về phần suy luận mà không xuất nội dung cuối. Bạn hãy thử hỏi lại hoặc đổi mô hình khác.)_";
+            } else {
+              aiMsg.errorStatus = 500;
+              aiMsg.errorType = "server";
+              aiMsg.error = "Máy chủ trả về phản hồi trống. Vui lòng thử lại.";
             }
           }
         } catch (err) {
           if (err.name === "AbortError") {
-            if (!aiMsg.text) aiMsg.text = "_(Đã dừng tạo phản hồi)_";
+            if (!aiMsg.text.trim()) aiMsg.text = "_(Đã dừng tạo phản hồi)_";
           } else {
-            aiMsg.error = err.message || "Failed to fetch";
-            updateApiStatusUI(true);
+            const errStatus = err.status || 0;
+            const errMessage = err.message || "Failed to fetch";
+            const errType = classifyError(errStatus, errMessage);
+
+            aiMsg.error = errMessage;
+            aiMsg.errorStatus = errStatus;
+            aiMsg.errorType = errType;
+
+            if (errType === "auth") {
+              updateApiStatusUI("err", "Lỗi xác thực API Key");
+            } else if (errType === "quota") {
+              updateApiStatusUI("warn", "Tạm chạm hạn mức (429)");
+            } else {
+              updateApiStatusUI("warn", "Tạm gián đoạn phản hồi");
+            }
           }
         } finally {
           aiMsg.isStreaming = false;
+          aiMsg.statusNote = "";
           isStreaming = false;
           abortController = null;
           updateSendButtonState();
-          saveState();
+          saveChats();
           renderMessages();
         }
       }
@@ -1558,9 +1860,19 @@
         const logs = [];
         let foundWorking = false;
 
-        // 1. Test AI Studio ListModels (simple GET, no custom headers)
+        // 1. Test AI Studio ListModels (thử query param trước, nếu 401 thử tiếp header x-goog-api-key)
         try {
-          const r1 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+          let r1 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+          let transportUsed = "query";
+          if (r1.status === 401) {
+            const r1Header = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+              headers: { "x-goog-api-key": key }
+            });
+            if (r1Header.ok) {
+              r1 = r1Header;
+              transportUsed = "header";
+            }
+          }
           const d1 = await r1.json();
           if (r1.ok && d1.models) {
             const genModels = d1.models
@@ -1572,8 +1884,9 @@
               populateModels(genModels);
             }
             state.detectedSurface = "aistudio";
+            state.authTransport = transportUsed;
             foundWorking = true;
-            logs.push(`✓ Google AI Studio: Kết nối thành công (${genModels.length} models).`);
+            logs.push(`✓ Google AI Studio: Kết nối thành công (${genModels.length} models, chế độ ${transportUsed}).`);
           } else {
             logs.push(`✗ Google AI Studio (${r1.status}): ${d1?.error?.message || "Lỗi không xác định"}`);
           }
@@ -1581,10 +1894,11 @@
           logs.push(`✗ Google AI Studio (Network/CORS): ${e1.message}`);
         }
 
-        // 2. Test Vertex AI Express Mode if AI Studio failed or user wants diagnostics
+        // 2. Test Vertex AI Express Mode nếu AI Studio chưa được
         if (!foundWorking) {
+          const diagModel = encodeURIComponent(state.model || "gemini-3.8-flash");
           try {
-            const r2 = await fetch(`https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+            const r2 = await fetch(`https://aiplatform.googleapis.com/v1/publishers/google/models/${diagModel}:generateContent?key=${encodeURIComponent(key)}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Hi" }] }] })
@@ -1592,6 +1906,7 @@
             const d2 = await r2.json();
             if (r2.ok) {
               state.detectedSurface = "vertex";
+              state.authTransport = "query";
               foundWorking = true;
               logs.push(`✓ Vertex AI Express Mode: Kết nối thành công!`);
             } else {
@@ -1602,21 +1917,30 @@
           }
         }
 
-        saveState();
-        updateApiStatusUI(!foundWorking);
+        if (foundWorking) {
+          state.apiKey = key;
+          state.endpointMode = endpointModeSelect.value;
+        }
+        saveSettings();
+        updateApiStatusUI(foundWorking ? "ok" : "err");
         testResult.className = "test-result " + (foundWorking ? "ok" : "err");
-        testResult.textContent = logs.join("\n") + (foundWorking ? "" : "\n\nGợi ý: Nếu cả 2 báo API key not valid (401), key này đã bị thu hồi hoặc đang bị giới hạn sai API trong Google Cloud Console. Hãy tạo key mới tại https://aistudio.google.com/apikey.");
+        testResult.textContent = logs.join("\n") + (foundWorking
+          ? "\n\nĐã tự động áp dụng API Key này."
+          : "\n\nGợi ý: Nếu cả 2 báo lỗi xác thực (401/403), key này có thể đã bị thu hồi hoặc bị giới hạn API trong Google Cloud Console. Hãy tạo key mới tại https://aistudio.google.com/apikey.");
       }
 
       toggleSidebarBtn.onclick = () => sidebar.classList.toggle("collapsed");
       closeSidebarMobile.onclick = () => sidebar.classList.add("collapsed");
       newChatBtn.onclick = () => { if (!isStreaming) createNewChat(); };
-      modelSelect.onchange = () => { state.model = modelSelect.value; saveState(); };
-      searchToggleBtn.onclick = () => { state.useSearch = !state.useSearch; updateSearchToggleUI(); saveState(); };
+      modelSelect.onchange = () => { state.model = modelSelect.value; saveSettings(); };
+      searchToggleBtn.onclick = () => { state.useSearch = !state.useSearch; updateSearchToggleUI(); saveSettings(); };
 
       promptInput.addEventListener("input", autoResizeInput);
       promptInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          if (!isStreaming) handleSend();
+        }
       });
       promptInput.addEventListener("paste", (e) => {
         const files = [];
@@ -1647,8 +1971,8 @@
         state.endpointMode = endpointModeSelect.value;
         state.systemPrompt = systemPromptInput.value;
         state.temperature = Number(tempSlider.value);
-        saveState();
-        updateApiStatusUI();
+        saveSettings();
+        updateApiStatusUI("ok");
         closeSettings();
       };
 
@@ -1656,7 +1980,7 @@
         if (confirm("Bạn có chắc muốn xóa toàn bộ lịch sử trò chuyện?")) {
           state.chats = [];
           state.activeChatId = null;
-          saveState();
+          saveChats();
           renderAll();
           closeSettings();
         }
